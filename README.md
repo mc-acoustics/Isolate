@@ -2,7 +2,7 @@
 
 **🇧🇷 Português** · [🇺🇸 English](#-english)
 
-App desktop para Windows 10/11, **100% local e gratuito**, que separa uma
+App desktop para **Windows e Linux**, **100% local e gratuito**, que separa uma
 música em stems (vocais, bateria, baixo, guitarra, piano, outros) e abre tudo num
 mixer multi-track estilo DAW, com playback sincronizado em tempo real,
 detecção automática de tom e BPM, e export do seu mix. Interface em
@@ -39,7 +39,7 @@ detecção automática de tom e BPM, e export do seu mix. Interface em
 - **Biblioteca de músicas**: *Salvar na biblioteca* guarda a música
   separada, com stems, tom, BPM, metrônomo, mixer e velocidade; depois é
   só abrir pela *Biblioteca* e continuar de onde parou, **offline e sem
-  separar de novo**. Cada música vira uma pasta em `Músicas\Isolate`
+  separar de novo**. Cada música vira uma pasta em `Músicas/Isolate`
   (stems em FLAC 24-bit, sem perda), e a pasta pode ser trocada no app.
 - **Entrada flexível**: arraste um arquivo (`.wav .mp3 .m4a .mp4`), navegue,
   ou cole uma URL do YouTube (via yt-dlp).
@@ -52,13 +52,36 @@ detecção automática de tom e BPM, e export do seu mix. Interface em
 
 |              | Mínimo                              | Recomendado                        |
 |--------------|-------------------------------------|------------------------------------|
-| **Sistema**  | Windows 10 64-bit                   | Windows 10/11 64-bit               |
+| **Sistema**  | Windows 10 64-bit, ou Linux x86_64 de 2020 em diante | Windows 10/11 64-bit, ou Linux recente |
 | **CPU**      | x64 com suporte a AVX (Intel/AMD de ~2012 em diante) | 4+ núcleos (ex.: Core i5 / Ryzen 5) |
 | **RAM**      | 4 GB                                | 8 GB ou mais                       |
 | **Disco**    | ~3 GB livres                        | 4 GB livres, de preferência SSD    |
 | **GPU**      | Não é necessária — tudo roda em CPU | —                                  |
 
-## Instalação e uso
+## Baixar e usar
+
+Baixe a versão do seu sistema na
+[página de releases](https://github.com/mc-acoustics/Isolate/releases/latest):
+
+- **Windows**: `Isolate-vX-win64.zip`. Descompacte e abra o `Isolate.exe`.
+- **Linux**: `Isolate-vX-x86_64.AppImage`, um arquivo único que não precisa
+  instalar nada. Dê permissão de execução e abra:
+
+  ```bash
+  chmod +x Isolate-v*-x86_64.AppImage
+  ./Isolate-v*-x86_64.AppImage
+  ```
+
+  Roda nas distribuições de 2020 em diante (Ubuntu 20.04+, Debian 11+,
+  Fedora, Mint, Arch, openSUSE...), em X11 ou Wayland (pelo XWayland, que já
+  vem no GNOME e no KDE Plasma). Testado no Fedora 45 com KDE Plasma em
+  Wayland.
+
+Se algo não funcionar, dois diagnósticos rodam no terminal, inclusive sem
+ambiente gráfico: `--audio-check` (som) e `--selftest musica.wav`
+(separação).
+
+## Rodar a partir do código
 
 Veja o passo a passo em [SETUP.md](SETUP.md). Resumo:
 
@@ -84,6 +107,16 @@ a build LGPL do ffmpeg** ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Bu
 extraída em `%LOCALAPPDATA%\Isolate\ffmpeg-lgpl\`) e gera a pasta
 `licenses\` com os textos de licença de todas as dependências.
 
+**Linux (AppImage)**, num container descartável do Ubuntu 20.04 (assim o
+AppImage roda em qualquer distribuição a partir dessa geração):
+
+```bash
+docker run --rm -v "$PWD":/src -w /src ubuntu:20.04 bash build-linux.sh
+```
+
+Gera `Isolate-v<versão>-x86_64.AppImage`, com as mesmas regras do Windows:
+só o ffmpeg LGPL e os textos de licença de todas as dependências.
+
 ## Licença
 
 [GPLv3](LICENSE). Dependências principais: Spleeter (MIT), TensorFlow
@@ -104,7 +137,7 @@ binário separado e substituível).
 
 [🇧🇷 Português](#isolate--stem-splitter--multi-track-mixer) · **🇺🇸 English**
 
-A **100% local and free** desktop app for Windows 10/11 that splits a song
+A **100% local and free** desktop app for **Windows and Linux** that splits a song
 into stems (vocals, drums, bass, guitar, piano, other) and opens everything in a
 DAW-style multi-track mixer, with real-time synchronized playback,
 automatic key and BPM detection, and mix export. Interface available in
@@ -141,7 +174,7 @@ automatic key and BPM detection, and mix export. Interface available in
 - **Song library**: *Save to library* keeps the separated song, with its
   stems, key, BPM, metronome, mixer and speed; later just open it from
   the *Library* and pick up where you left off, **offline, with no
-  re-separation**. Each song is a folder under `Music\Isolate` (stems as
+  re-separation**. Each song is a folder under `Music/Isolate` (stems as
   lossless 24-bit FLAC), and the folder can be changed in the app.
 - **Flexible input**: drag & drop a file (`.wav .mp3 .m4a .mp4`), browse,
   or paste a YouTube URL (via yt-dlp).
@@ -154,14 +187,36 @@ automatic key and BPM detection, and mix export. Interface available in
 
 |             | Minimum                              | Recommended                         |
 |-------------|--------------------------------------|-------------------------------------|
-| **OS**      | Windows 10 64-bit                    | Windows 10/11 64-bit                |
+| **OS**      | Windows 10 64-bit, or x86_64 Linux from 2020 onwards | Windows 10/11 64-bit, or a recent Linux |
 | **CPU**     | x64 with AVX support (Intel/AMD from ~2012 onwards) | 4+ cores (e.g. Core i5 / Ryzen 5) |
 | **RAM**     | 4 GB                                 | 8 GB or more                        |
 | **Storage** | ~3 GB free                           | 4 GB free, preferably on an SSD     |
 | **GPU**     | Not required — everything runs on CPU | —                                  |
 
+## Download and use
 
-## Install and run
+Get the build for your system from the
+[releases page](https://github.com/mc-acoustics/Isolate/releases/latest):
+
+- **Windows**: `Isolate-vX-win64.zip`. Unzip it and open `Isolate.exe`.
+- **Linux**: `Isolate-vX-x86_64.AppImage`, a single file with nothing to
+  install. Make it executable and open it:
+
+  ```bash
+  chmod +x Isolate-v*-x86_64.AppImage
+  ./Isolate-v*-x86_64.AppImage
+  ```
+
+  Runs on distributions from 2020 onwards (Ubuntu 20.04+, Debian 11+,
+  Fedora, Mint, Arch, openSUSE...), on X11 or Wayland (through XWayland,
+  which GNOME and KDE Plasma ship by default). Tested on Fedora 45 with KDE
+  Plasma on Wayland.
+
+If something doesn't work, two diagnostics run from the terminal, even with
+no graphical session: `--audio-check` (sound) and `--selftest song.wav`
+(separation).
+
+## Run from source
 
 See the step-by-step guide in [SETUP.md](SETUP.md). Summary:
 
@@ -187,6 +242,16 @@ Produces `dist\Isolate\Isolate.exe` (one-dir). The script bundles
 ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), extracted
 under `%LOCALAPPDATA%\Isolate\ffmpeg-lgpl\`) and generates the `licenses\`
 folder with the license texts of every dependency.
+
+**Linux (AppImage)**, in a throwaway Ubuntu 20.04 container (so the
+AppImage runs on every distribution from that generation on):
+
+```bash
+docker run --rm -v "$PWD":/src -w /src ubuntu:20.04 bash build-linux.sh
+```
+
+Produces `Isolate-v<version>-x86_64.AppImage`, under the same rules as
+Windows: only the LGPL ffmpeg, plus the license texts of every dependency.
 
 ## License
 

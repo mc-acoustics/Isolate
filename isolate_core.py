@@ -34,7 +34,7 @@ import soundfile as sf
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")   # silence TF chatter
 
 _APP_NAME = "Isolate"
-APP_VERSION = "2.3"
+APP_VERSION = "2.4"
 _IS_WINDOWS = sys.platform == "win32"
 
 

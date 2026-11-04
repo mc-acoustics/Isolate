@@ -1,0 +1,2 @@
+# Shell scripts run on Linux: keep LF even when cloned on Windows
+*.sh text eol=lf
