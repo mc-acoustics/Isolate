@@ -33,8 +33,6 @@ import threading
 import traceback
 from datetime import datetime
 from pathlib import Path
-import tkinter as tk
-from tkinter import filedialog, messagebox
 
 # The core sets up the environment (app folders, MODEL_PATH, TORCH_HOME)
 # before anything heavy is imported; it never writes to stdout itself.
@@ -52,6 +50,95 @@ if sys.stdout is None or sys.stderr is None:
         sys.stdout = _console_log
     if sys.stderr is None:
         sys.stderr = _console_log
+
+if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+    # The AppImage ships its own libportaudio (not every distro installs
+    # it), but sounddevice only looks PortAudio up through
+    # ctypes.util.find_library, which never sees a bundled library.
+    _BUNDLED_PA = Path(getattr(sys, "_MEIPASS", "")) / "libportaudio.so.2"
+    if _BUNDLED_PA.exists():
+        import ctypes.util
+        _find_library = ctypes.util.find_library
+        ctypes.util.find_library = (
+            lambda name: str(_BUNDLED_PA) if name == "portaudio"
+            else _find_library(name))
+    # The bundled OpenSSL looks for CA certificates where the BUILD system
+    # keeps them (Ubuntu's /usr/lib/ssl); Fedora, openSUSE & co. keep them
+    # elsewhere, and every HTTPS download through urllib (the Demucs model,
+    # via torch.hub) failed with CERTIFICATE_VERIFY_FAILED. Use the CA bundle
+    # that ships inside the AppImage (certifi) unless the user set one.
+    if "SSL_CERT_FILE" not in os.environ:
+        try:
+            import certifi
+            os.environ["SSL_CERT_FILE"] = certifi.where()
+        except ImportError:
+            pass
+
+
+# --- command-line checks ------------------------------------------------------
+# Handled BEFORE tkinter is imported: they must work where there is no
+# graphical stack at all (a headless server, a bare container), and that
+# is exactly where a build gets validated or a user's setup diagnosed.
+
+def _selftest(argv: list[str]) -> None:
+    """Headless separation check (`Isolate --selftest song.wav
+    [model_spec]`), used to validate frozen builds; output lands in
+    isolate.log under --windowed."""
+    wav = argv[0]
+    # default: the first registered mode (2 Stems); Spleeter's 2stems is
+    # gone since v2.2, so hardcoding a spec here would break the default.
+    models = core.STEM_MODELS
+    spec = argv[1] if len(argv) > 1 else next(iter(models.values()))[0]
+    order = next(o for s, o in models.values() if s == spec)
+
+    def echo(msg: object) -> None:
+        """Print without ever aborting the run on encoding: a console at
+        the Windows default codepage (cp1252) cannot encode the ☕ of the
+        progress message, and the raised UnicodeEncodeError used to kill
+        the selftest mid-separation."""
+        try:
+            print(msg)
+        except UnicodeEncodeError:
+            print(str(msg).encode("ascii", "replace").decode("ascii"))
+
+    tmp = tempfile.mkdtemp(prefix="isolate_selftest_")
+    try:
+        stems = core.separate_stems(wav, spec, order, tmp, progress=echo)
+        echo(f"SELFTEST OK: {[(n, a.shape) for n, a in stems]}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _audio_check() -> None:
+    """Headless sound check (`Isolate --audio-check`): lists the host APIs
+    and output devices PortAudio sees and plays 0.5 s of silence on the
+    default output. Validates a build's audio stack (the bundled PortAudio
+    on Linux) and doubles as a support diagnostic."""
+    import numpy as np
+    import sounddevice as sd
+    print(f"PortAudio: {sd.get_portaudio_version()[1]}")
+    for api in sd.query_hostapis():
+        print(f"host API: {api['name']}")
+    for idx, dev in enumerate(sd.query_devices()):
+        if dev["max_output_channels"] >= 2:
+            print(f"output {idx}: {dev['name']} "
+                  f"({dev['default_samplerate']:.0f} Hz)")
+    with sd.OutputStream(samplerate=44100, channels=2, dtype="float32",
+                         blocksize=1024) as stream:
+        stream.write(np.zeros((22050, 2), dtype=np.float32))
+    print("AUDIO CHECK OK")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        _selftest(sys.argv[2:])
+        sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] == "--audio-check":
+        _audio_check()
+        sys.exit(0)
+
+import tkinter as tk
+from tkinter import filedialog, messagebox
 
 import numpy as np
 import sounddevice as sd
@@ -120,9 +207,38 @@ MASTER_BORDER = "#4a3d26"   # amber @25%
 RADIO_RING = "#55534e"      # legacy radio ring (tema §5); kept for reference
 
 # Set to Outfit / Spline Sans Mono at startup when installed (tema §3);
-# otherwise the spec's fallbacks below are kept.
-UI_FAMILY = "Segoe UI"
-MONO_FAMILY = "Consolas"
+# otherwise the spec's fallbacks below are kept (the Windows system fonts,
+# or DejaVu, which every desktop Linux ships).
+_IS_WINDOWS = sys.platform == "win32"
+UI_FAMILY = "Segoe UI" if _IS_WINDOWS else "DejaVu Sans"
+MONO_FAMILY = "Consolas" if _IS_WINDOWS else "DejaVu Sans Mono"
+
+
+def _asset(name: str) -> Path:
+    """A file shipped next to the app (PyInstaller bundle or source tree)."""
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / name
+
+
+def _set_window_icon(win) -> None:
+    """tema §6 Venn logo: the .ico on Windows; a PNG elsewhere (Tk on X11 /
+    XWayland cannot read .ico files)."""
+    try:
+        if _IS_WINDOWS:
+            if _asset("isolate.ico").exists():
+                win.iconbitmap(str(_asset("isolate.ico")))
+        elif _asset("isolate.png").exists():
+            win._icon_img = tk.PhotoImage(master=win,
+                                          file=str(_asset("isolate.png")))
+            win.iconphoto(False, win._icon_img)
+    except Exception:
+        pass
+
+
+def _open_in_file_manager(path: Path) -> None:
+    if _IS_WINDOWS:
+        os.startfile(str(path))
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
 
 
 # ---------------------------------------------------------------------------
@@ -705,13 +821,7 @@ class ContactDialog(ctk.CTkToplevel):
         self.title(L("contact_title"))
         self.resizable(False, False)
         self.transient(master)
-        try:
-            base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-            if (base / "isolate.ico").exists():
-                self.after(200, lambda: self.iconbitmap(
-                    str(base / "isolate.ico")))
-        except Exception:
-            pass
+        self.after(200, lambda: _set_window_icon(self))
 
         card = ctk.CTkFrame(self, corner_radius=22, fg_color=COL_PANEL,
                             border_width=1, border_color=COL_BORDER)
@@ -809,13 +919,7 @@ class LibraryDialog(ctk.CTkToplevel):
         self.geometry("660x540")
         self.minsize(540, 380)
         self.transient(app)
-        try:
-            base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-            if (base / "isolate.ico").exists():
-                self.after(200, lambda: self.iconbitmap(
-                    str(base / "isolate.ico")))
-        except Exception:
-            pass
+        self.after(200, lambda: _set_window_icon(self))
 
         card = ctk.CTkFrame(self, corner_radius=22, fg_color=COL_PANEL,
                             border_width=1, border_color=COL_BORDER)
@@ -998,7 +1102,7 @@ class LibraryDialog(ctk.CTkToplevel):
     def _open_folder(self) -> None:
         try:
             self._root_dir.mkdir(parents=True, exist_ok=True)
-            os.startfile(str(self._root_dir))
+            _open_in_file_manager(self._root_dir)
         except Exception as exc:
             log.warning("Could not open the library folder: %s", exc)
 
@@ -1103,13 +1207,7 @@ class IsolateApp(_Root):
         self.geometry("980x720")
         self.minsize(860, 600)
         self.configure(fg_color=COL_BG)
-        try:                                   # tema §6: Venn logo icon
-            base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-            icon = base / "isolate.ico"
-            if icon.exists():
-                self.iconbitmap(str(icon))
-        except Exception:
-            pass
+        _set_window_icon(self)                 # tema §6: Venn logo icon
 
         self.engine = AudioEngine()
         self.temp_dir = tempfile.mkdtemp(prefix="isolate_")
@@ -1655,7 +1753,11 @@ class IsolateApp(_Root):
         if messagebox.askyesno(_APP_NAME, L("lang_restart")):
             self.engine.shutdown()
             self._cleanup_temp()
-            if getattr(sys, "frozen", False):
+            if os.environ.get("APPIMAGE"):
+                # inside an AppImage the bundle is a mount that goes away
+                # with this process: relaunch the .AppImage file itself
+                subprocess.Popen([os.environ["APPIMAGE"]])
+            elif getattr(sys, "frozen", False):
                 subprocess.Popen([sys.executable])
             else:
                 subprocess.Popen([sys.executable,
@@ -2470,35 +2572,5 @@ def main() -> None:
     app.mainloop()
 
 
-def _selftest(argv: list[str]) -> None:
-    """Headless separation check (`Isolate.exe --selftest song.wav
-    [model_spec]`), used to validate frozen builds; output lands in
-    isolate.log under --windowed."""
-    wav = argv[0]
-    # default: the first registered mode (2 Stems); Spleeter's 2stems is
-    # gone since v2.2, so hardcoding a spec here would break the default.
-    spec = argv[1] if len(argv) > 1 else next(iter(STEM_MODELS.values()))[0]
-    order = next(o for s, o in STEM_MODELS.values() if s == spec)
-    def echo(msg: object) -> None:
-        """Print without ever aborting the run on encoding: a console at
-        the Windows default codepage (cp1252) cannot encode the ☕ of the
-        progress message, and the raised UnicodeEncodeError used to kill
-        the selftest mid-separation."""
-        try:
-            print(msg)
-        except UnicodeEncodeError:
-            print(str(msg).encode("ascii", "replace").decode("ascii"))
-
-    tmp = tempfile.mkdtemp(prefix="isolate_selftest_")
-    try:
-        stems = separate_stems(wav, spec, order, tmp, progress=echo)
-        echo(f"SELFTEST OK: {[(n, a.shape) for n, a in stems]}")
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
 if __name__ == "__main__":
-    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
-        _selftest(sys.argv[2:])
-        sys.exit(0)
     main()

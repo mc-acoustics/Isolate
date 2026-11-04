@@ -35,7 +35,18 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")   # silence TF chatter
 
 _APP_NAME = "Isolate"
 APP_VERSION = "2.3"
-_APPDATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / _APP_NAME
+_IS_WINDOWS = sys.platform == "win32"
+
+
+def _app_data_root() -> Path:
+    """%LOCALAPPDATA% on Windows; $XDG_DATA_HOME (~/.local/share) on Linux."""
+    if _IS_WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA", Path.home()))
+    return Path(os.environ.get("XDG_DATA_HOME")
+                or Path.home() / ".local" / "share")
+
+
+_APPDATA_DIR = _app_data_root() / _APP_NAME
 _MODELS_DIR = _APPDATA_DIR / "pretrained_models"
 _MODELS_DIR.mkdir(parents=True, exist_ok=True)
 # Spleeter reads the MODEL_PATH env var to decide where pretrained models live.
@@ -454,18 +465,21 @@ def format_time(seconds: float) -> str:
 
 
 def find_ffmpeg() -> str | None:
-    """Locate ffmpeg: next to a frozen exe, on PATH, or in the app dir."""
+    """Locate ffmpeg: bundled with a frozen build (the bundle wins over
+    PATH there: it is the LGPL build the app was tested with), on PATH,
+    or in the app dir."""
+    exe = "ffmpeg.exe" if _IS_WINDOWS else "ffmpeg"
     if getattr(sys, "frozen", False):
         exe_dir = Path(sys.executable).parent
         for base in (exe_dir, Path(getattr(sys, "_MEIPASS", exe_dir))):
-            bundled = base / "ffmpeg.exe"
+            bundled = base / exe
             if bundled.exists():
                 return str(bundled)
     found = shutil.which("ffmpeg")
     if found:
         return found
-    # fallback: ffmpeg unpacked under %LOCALAPPDATA%\Isolate\ffmpeg\<build>\bin
-    for candidate in sorted((_APPDATA_DIR / "ffmpeg").glob("*/bin/ffmpeg.exe")):
+    # fallback: ffmpeg unpacked under <app data>/Isolate/ffmpeg/<build>/bin
+    for candidate in sorted((_APPDATA_DIR / "ffmpeg").glob(f"*/bin/{exe}")):
         return str(candidate)
     return None
 
@@ -901,16 +915,25 @@ _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL",
 
 
 def default_library_dir() -> Path:
-    """Music\\Isolate, wherever Windows keeps the user's Music folder.
-    Not Documents: Windows 11 often moves Documents into OneDrive, and a
-    library of stems (100-300 MB per song) would fill the free 5 GB."""
+    """Music/Isolate, wherever the system keeps the user's Music folder
+    (Windows shell folder; on Linux the XDG `MUSIC` user dir, which is
+    localized, e.g. ~/Músicas). Not Documents: Windows 11 often moves
+    Documents into OneDrive, and a library of stems (100-300 MB per song)
+    would fill the free 5 GB."""
     try:
-        import ctypes
-        buf = ctypes.create_unicode_buffer(260)
-        # CSIDL_MYMUSIC = 13
-        if (ctypes.windll.shell32.SHGetFolderPathW(None, 13, None, 0, buf)
-                == 0 and buf.value):
-            return Path(buf.value) / _APP_NAME
+        if _IS_WINDOWS:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            # CSIDL_MYMUSIC = 13
+            if (ctypes.windll.shell32.SHGetFolderPathW(None, 13, None, 0, buf)
+                    == 0 and buf.value):
+                return Path(buf.value) / _APP_NAME
+        else:
+            out = subprocess.run(["xdg-user-dir", "MUSIC"], capture_output=True,
+                                 text=True, timeout=5).stdout.strip()
+            # xdg-user-dir answers $HOME when the folder is not configured
+            if out and Path(out) != Path.home():
+                return Path(out) / _APP_NAME
     except Exception:
         pass
     return Path.home() / "Music" / _APP_NAME
@@ -1086,9 +1109,15 @@ def load_session(folder: Path, temp_dir: str, progress
 
 
 def send_to_recycle_bin(path: Path) -> None:
-    """Delete a song folder through the Windows Recycle Bin, so a song
-    removed by mistake can still come back; plain delete elsewhere."""
-    if sys.platform != "win32":
+    """Delete a song folder through the Recycle Bin / Trash, so a song
+    removed by mistake can still come back: the Windows shell there, the
+    freedesktop trash (`gio trash`) on Linux; plain delete as a last resort."""
+    if not _IS_WINDOWS:
+        gio = shutil.which("gio")
+        if gio and subprocess.run([gio, "trash", str(path)],
+                                  capture_output=True).returncode == 0 \
+                and not Path(path).exists():
+            return
         shutil.rmtree(path)
         return
     import ctypes
