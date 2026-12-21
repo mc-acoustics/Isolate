@@ -28,6 +28,15 @@ PA_URL=https://files.portaudio.com/archives/$PA_TAR
 FFMPEG_TAR=ffmpeg-n8.1-latest-linux64-lgpl-8.1.tar.xz
 FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$FFMPEG_TAR
 APPIMAGETOOL_URL=https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+# Official standalone yt-dlp (own Python: keeps updating with "yt-dlp -U"
+# although the app is on 3.10) and QuickJS-NG, the JavaScript runtime it
+# needs for YouTube. Pinned and checked; the app updates yt-dlp by itself.
+YTDLP_VER=2026.12.12
+YTDLP_URL=https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VER/yt-dlp_linux
+YTDLP_SHA=57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a
+QJS_VER=v0.18.0
+QJS_URL=https://github.com/quickjs-ng/quickjs/releases/download/$QJS_VER/qjs-linux-x86_64
+QJS_SHA=85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d
 
 log() { echo; echo "=== $* ($(date +%T))"; }
 
@@ -112,6 +121,19 @@ FF_LICENSE="$("$FF/bin/ffmpeg" -hide_banner -L)"
 [[ "$FF_LICENSE" == *"Lesser General Public"* ]] \
     || { echo "[ERROR] ffmpeg is not the LGPL build. Refusing to bundle it."; exit 1; }
 
+# --- 5b. yt-dlp standalone + QuickJS-NG ---------------------------------------
+log "yt-dlp $YTDLP_VER + QuickJS-NG $QJS_VER"
+fetch "$YTDLP_URL" "yt-dlp_linux-$YTDLP_VER"
+fetch "$QJS_URL" "qjs-$QJS_VER"
+echo "$YTDLP_SHA  $CACHE/yt-dlp_linux-$YTDLP_VER" | sha256sum -c -
+echo "$QJS_SHA  $CACHE/qjs-$QJS_VER" | sha256sum -c -
+YT="$WORK/ytdlp" && rm -rf "$YT" && mkdir -p "$YT"
+install -m 755 "$CACHE/yt-dlp_linux-$YTDLP_VER" "$YT/yt-dlp_linux"
+install -m 755 "$CACHE/qjs-$QJS_VER" "$YT/qjs"
+fetch "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$YTDLP_VER/LICENSE" "YT-DLP-LICENSE-$YTDLP_VER"
+fetch "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$YTDLP_VER/THIRD_PARTY_LICENSES.txt" "YT-DLP-THIRD-PARTY-$YTDLP_VER"
+fetch "https://raw.githubusercontent.com/quickjs-ng/quickjs/$QJS_VER/LICENSE" "QUICKJS-LICENSE-$QJS_VER"
+
 # --- 6. PyInstaller one-dir ---------------------------------------------------
 log "PyInstaller"
 "$VENV/bin/pyinstaller" --noconfirm --clean --log-level WARN \
@@ -130,6 +152,8 @@ log "PyInstaller"
     --add-binary "$FF/bin/ffmpeg:." \
     --add-binary "$FF/bin/ffprobe:." \
     --add-binary "$PA_LIB:." \
+    --add-binary "$YT/yt-dlp_linux:ytdlp" \
+    --add-binary "$YT/qjs:ytdlp" \
     "$SRC/main.py"
 DIST="$WORK/dist/Isolate"
 
@@ -163,6 +187,18 @@ Build scripts (exact configuration):
     https://github.com/BtbN/FFmpeg-Builds
 EOF
 cp "$WORK/portaudio/LICENSE.txt" "$L/PORTAUDIO-LICENSE.txt"
+cp "$CACHE/YT-DLP-LICENSE-$YTDLP_VER" "$L/YT-DLP-LICENSE.txt"
+cp "$CACHE/YT-DLP-THIRD-PARTY-$YTDLP_VER" "$L/YT-DLP-THIRD-PARTY-LICENSES.txt"
+cp "$CACHE/QUICKJS-LICENSE-$QJS_VER" "$L/QUICKJS-NG-LICENSE.txt"
+cat > "$L/YT-DLP-SOURCE.txt" <<'EOF'
+Isolate bundles the official, unmodified yt-dlp standalone executable
+(https://github.com/yt-dlp/yt-dlp), run as a separate program and updated in
+place with "yt-dlp -U". The yt-dlp code is under the Unlicense; the
+PyInstaller-bundled executable includes GPLv3+ code, so the executable as a
+whole is GPLv3+. Source: the URL above.
+QuickJS-NG (https://github.com/quickjs-ng/quickjs), MIT, is the JavaScript
+runtime yt-dlp uses for YouTube, also unmodified.
+EOF
 "$VENV/bin/pip" install -q pip-licenses
 "$VENV/bin/pip-licenses" --with-license-file --no-license-path \
     --format=plain-vertical --output-file="$L/THIRD-PARTY-LICENSES.txt"

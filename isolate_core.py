@@ -15,10 +15,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import uuid
 from datetime import datetime
@@ -34,7 +36,7 @@ import soundfile as sf
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")   # silence TF chatter
 
 _APP_NAME = "Isolate"
-APP_VERSION = "2.4"
+APP_VERSION = "2.4.1"
 _IS_WINDOWS = sys.platform == "win32"
 
 
@@ -61,7 +63,7 @@ log = logging.getLogger(_APP_NAME)
 # Constants
 # ---------------------------------------------------------------------------
 
-SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".mp4"}
+SUPPORTED_EXTENSIONS = {".wav", ".flac", ".mp3", ".m4a", ".mp4"}
 NATIVE_SF_EXTENSIONS = {".wav", ".flac", ".ogg", ".aiff", ".aif"}
 
 # ---------------------------------------------------------------------------
@@ -96,9 +98,10 @@ if LANG not in ("pt", "en"):
 
 I18N: dict[str, dict[str, str]] = {
     "pt": {
-        "drop_dnd": "Arraste um arquivo de áudio aqui\n.wav  .mp3  .m4a  .mp4",
+        "drop_dnd": "Arraste um arquivo de áudio aqui\n"
+                    ".wav  .flac  .mp3  .m4a  .mp4",
         "drop_click": "Clique para escolher um arquivo de áudio\n"
-                      ".wav  .mp3  .m4a  .mp4",
+                      ".wav  .flac  .mp3  .m4a  .mp4",
         "url_placeholder": "URL do YouTube...",
         "btn_download": "Baixar & Carregar",
         "lbl_output": "Saída:",
@@ -153,12 +156,13 @@ I18N: dict[str, dict[str, str]] = {
         "ft_audio": "Áudio / vídeo", "ft_all": "Todos os arquivos",
         "ft_wav": "Arquivo WAV", "ft_mp3": "Arquivo MP3",
         "msg_unsupported": "Tipo de arquivo não suportado '{ext}'. "
-                           "Suportados: .wav, .mp3, .m4a, .mp4",
+                           "Suportados: .wav, .flac, .mp3, .m4a, .mp4",
         "st_loading": "Carregando '{name}'...",
         "st_loaded": "Carregado: '{name}' — {sr} Hz, {dur}.",
         "st_downloading": "Baixando áudio... {pct}",
         "st_converting": "Convertendo download para WAV...",
         "st_retry": "Tentando baixar de novo (tentativa {n}/{total})...",
+        "st_yt_update": "Atualizando o componente do YouTube... só um instante ☕",
         "st_loading_dl": "Carregando áudio baixado...",
         "st_engine": "Carregando o motor de separação (TensorFlow)...",
         "st_model_dl": "Baixando modelo pré-treinado (só na primeira vez)...",
@@ -245,9 +249,9 @@ I18N: dict[str, dict[str, str]] = {
                         "Restart Isolate now to apply the language?",
     },
     "en": {
-        "drop_dnd": "Drop an audio file here\n.wav  .mp3  .m4a  .mp4",
+        "drop_dnd": "Drop an audio file here\n.wav  .flac  .mp3  .m4a  .mp4",
         "drop_click": "Click to choose an audio file\n"
-                      ".wav  .mp3  .m4a  .mp4",
+                      ".wav  .flac  .mp3  .m4a  .mp4",
         "url_placeholder": "YouTube URL...",
         "btn_download": "Download & Load",
         "lbl_output": "Output:",
@@ -299,12 +303,13 @@ I18N: dict[str, dict[str, str]] = {
         "ft_audio": "Audio / video", "ft_all": "All files",
         "ft_wav": "WAV file", "ft_mp3": "MP3 file",
         "msg_unsupported": "Unsupported file type '{ext}'. "
-                           "Supported: .wav, .mp3, .m4a, .mp4",
+                           "Supported: .wav, .flac, .mp3, .m4a, .mp4",
         "st_loading": "Loading '{name}'...",
         "st_loaded": "Loaded '{name}' — {sr} Hz, {dur}.",
         "st_downloading": "Downloading audio... {pct}",
         "st_converting": "Converting download to WAV...",
         "st_retry": "Retrying download (attempt {n}/{total})...",
+        "st_yt_update": "Updating the YouTube component... just a moment ☕",
         "st_loading_dl": "Loading downloaded audio...",
         "st_engine": "Loading separation engine (TensorFlow)...",
         "st_model_dl": "Downloading pretrained model (first run only)...",
@@ -542,6 +547,216 @@ def decode_to_array(path: str, temp_dir: str) -> tuple[np.ndarray, int, str]:
     return data, sr, out_wav
 
 
+# --- yt-dlp as a standalone, self-updating program --------------------------
+# YouTube changes often and only a recent yt-dlp keeps up. The Python module
+# is frozen into the build and, since yt-dlp 2026.10.26, needs Python >= 3.11
+# (the app is tied to 3.10 by TensorFlow/Spleeter). So the app ships the
+# OFFICIAL standalone yt-dlp executable (it carries its own Python), copies it
+# to a writable folder on first use and lets it update itself (`yt-dlp -U`)
+# once a day, or right away when a download fails. The module stays only as a
+# fallback for when the executable is missing (e.g. quarantined by an
+# antivirus) or in a dev checkout without it.
+
+_YTDLP_NAME = "yt-dlp.exe" if _IS_WINDOWS else "yt-dlp_linux"
+_YTDLP_DIR = _APPDATA_DIR / "yt-dlp"            # writable, self-updated copy
+_YTDLP_STAMP = _YTDLP_DIR / "last_update_check"
+_YTDLP_UPDATE_EVERY_S = 24 * 3600
+_YTDLP_UPDATE_TIMEOUT_S = 120
+_YTDLP_RUN_TIMEOUT_S = 1800                     # one whole download
+_YT_CLIENTS = ([], ["--extractor-args", "youtube:player_client=android"],
+               ["--extractor-args", "youtube:player_client=tv"])
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# Since late 2025 yt-dlp needs a JavaScript runtime to solve YouTube's
+# challenges (https://github.com/yt-dlp/yt-dlp/wiki/EJS); without one,
+# formats go missing and downloads fail at random. The standalone yt-dlp
+# already bundles the solver scripts; the runtime ships next to it.
+# QuickJS-NG (~2 MB) is preferred over Deno (~120 MB) to keep the app small.
+_EXE = ".exe" if _IS_WINDOWS else ""
+_JS_RUNTIMES = (("quickjs", "qjs" + _EXE), ("deno", "deno" + _EXE))
+
+
+def _bundled_ytdlp() -> Path | None:
+    """The yt-dlp executable shipped with the app: inside the frozen bundle,
+    or, in a dev checkout, the copy build.bat takes from <app data>/yt-dlp-dist."""
+    bases = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).parent
+        bases += [Path(getattr(sys, "_MEIPASS", exe_dir)) / "ytdlp",
+                  exe_dir / "ytdlp"]
+    bases.append(_APPDATA_DIR / "yt-dlp-dist")
+    for base in bases:
+        if (base / _YTDLP_NAME).is_file():
+            return base / _YTDLP_NAME
+    return None
+
+
+def _ytdlp_env() -> dict:
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"       # titles with accents / emoji
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+def _ytdlp_version(binary: Path) -> tuple[int, ...]:
+    """Version of an executable as a comparable tuple; () if it won't run."""
+    try:
+        out = subprocess.run([str(binary), "--version"], capture_output=True,
+                             text=True, timeout=60, env=_ytdlp_env(),
+                             creationflags=_NO_WINDOW).stdout
+        return tuple(int(x) for x in re.findall(r"\d+", out)[:4])
+    except Exception:
+        return ()
+
+
+def _install_ytdlp(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".new")
+    shutil.copy2(src, tmp)
+    if not _IS_WINDOWS:
+        tmp.chmod(0o755)
+    os.replace(tmp, dst)
+
+
+def _install_js_runtime() -> None:
+    """Copy the bundled JS runtime next to the writable yt-dlp (once)."""
+    src = _bundled_ytdlp()
+    if src is None:
+        return
+    for _, exe in _JS_RUNTIMES:
+        bundled, target = src.parent / exe, _YTDLP_DIR / exe
+        if bundled.is_file() and not target.is_file():
+            try:
+                _install_ytdlp(bundled, target)
+            except Exception:
+                log.warning("Could not install %s:\n%s", exe,
+                            traceback.format_exc())
+
+
+def _js_runtime_args(binary: Path) -> list[str]:
+    """`--js-runtimes NAME:PATH` for the first runtime found next to the
+    yt-dlp in use or in the bundle; [] lets yt-dlp look on PATH itself."""
+    bases = [binary.parent]
+    src = _bundled_ytdlp()
+    if src is not None:
+        bases.append(src.parent)
+    for name, exe in _JS_RUNTIMES:
+        for base in bases:
+            if (base / exe).is_file():
+                return ["--js-runtimes", f"{name}:{base / exe}"]
+    return []
+
+
+def ytdlp_binary() -> Path | None:
+    """The writable, self-updating yt-dlp executable (installed from the
+    bundled copy on first use), or None if the app has no copy at all."""
+    target = _YTDLP_DIR / _YTDLP_NAME
+    if target.is_file():
+        _install_js_runtime()
+        return target
+    src = _bundled_ytdlp()
+    if src is None:
+        return None
+    try:
+        _install_ytdlp(src, target)
+        _install_js_runtime()
+        log.info("yt-dlp installed from %s", src)
+        return target
+    except Exception:
+        log.warning("Could not install yt-dlp:\n%s", traceback.format_exc())
+        return src if os.access(src, os.X_OK) else None
+
+
+def update_ytdlp(binary: Path, force: bool = False, progress=None) -> bool:
+    """Bring yt-dlp up to date. Without `force`, does it at most once every
+    24 h. Never raises: offline or failed updates keep the current copy.
+    Returns True when the version changed."""
+    if not force:
+        try:
+            if time.time() - _YTDLP_STAMP.stat().st_mtime < _YTDLP_UPDATE_EVERY_S:
+                return False
+        except OSError:
+            pass                                  # never checked yet
+    if progress:
+        progress(L("st_yt_update"))
+    before = _ytdlp_version(binary)
+    # A newer app may ship a newer yt-dlp than the user's copy.
+    src = _bundled_ytdlp()
+    if src is not None and src != binary and _ytdlp_version(src) > before:
+        try:
+            _install_ytdlp(src, binary)
+        except Exception:
+            log.warning("Could not refresh yt-dlp:\n%s", traceback.format_exc())
+    try:
+        r = subprocess.run([str(binary), "-U"], capture_output=True, text=True,
+                           timeout=_YTDLP_UPDATE_TIMEOUT_S, env=_ytdlp_env(),
+                           creationflags=_NO_WINDOW)
+        log.info("yt-dlp -U: %s", (r.stdout + r.stderr).strip()[-300:])
+    except Exception as exc:
+        log.warning("yt-dlp update failed: %s", exc)
+    try:
+        _YTDLP_STAMP.parent.mkdir(parents=True, exist_ok=True)
+        _YTDLP_STAMP.write_text(time.strftime("%Y-%m-%d %H:%M:%S"),
+                                encoding="utf-8")
+    except OSError:
+        pass
+    after = _ytdlp_version(binary)
+    if after != before:
+        log.info("yt-dlp %s -> %s", ".".join(map(str, before)),
+                 ".".join(map(str, after)))
+    return after != before
+
+
+def _download_with_binary(binary: Path, url: str, temp_dir: str,
+                          client_args: list[str], progress) -> tuple[str, str]:
+    """One download attempt with the standalone executable."""
+    cmd = [str(binary), url,
+           "--no-playlist", "--playlist-items", "1",
+           "-f", "bestaudio/best", "-x", "--audio-format", "wav",
+           "-o", os.path.join(temp_dir, "yt_%(id)s.%(ext)s"),
+           "--retries", "10", "--fragment-retries", "10",
+           "--socket-timeout", "30", "--force-overwrites", "--no-warnings",
+           "--newline", "--progress",
+           "--progress-template", "download:ISOPROG %(progress._percent_str)s",
+           "--print", "after_move:ISODONE %(id)s %(title)s",
+           *_js_runtime_args(binary), *client_args]
+    ffmpeg = find_ffmpeg()
+    if ffmpeg:
+        cmd += ["--ffmpeg-location", str(Path(ffmpeg).parent)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, env=_ytdlp_env(),
+                            creationflags=_NO_WINDOW,
+                            encoding="utf-8", errors="replace")
+    done: tuple[str, str] | None = None
+    errors: list[str] = []
+    deadline = time.time() + _YTDLP_RUN_TIMEOUT_S
+    converting = False
+    for line in proc.stdout:
+        line = line.strip()
+        if line.startswith("ISOPROG "):
+            pct = line[8:].strip()
+            progress(L("st_downloading", pct=pct))
+            if pct.startswith("100") and not converting:
+                converting = True
+                progress(L("st_converting"))
+        elif line.startswith("ISODONE "):
+            vid, _, title = line[8:].partition(" ")
+            done = (vid, title)
+        elif line:
+            errors.append(line)
+        if time.time() > deadline:
+            proc.kill()
+            break
+    proc.wait()
+    if proc.returncode != 0 or done is None:
+        msg = next((e for e in reversed(errors) if e.startswith("ERROR")),
+                   errors[-1] if errors else f"exit {proc.returncode}")
+        raise RuntimeError(msg)
+    wav_path = os.path.join(temp_dir, f"yt_{done[0]}.wav")
+    if not os.path.exists(wav_path):
+        raise MediaError(L("err_yt_nofile"))
+    return wav_path, done[1] or "YouTube Audio"
+
+
 def download_youtube(url: str, temp_dir: str,
                      progress) -> tuple[str, str]:
     """
@@ -549,6 +764,40 @@ def download_youtube(url: str, temp_dir: str,
     convert it to WAV. Returns (wav_path, title).
     `progress(text)` is called with human-readable status updates.
     """
+    binary = ytdlp_binary()
+    if binary is None:
+        log.warning("yt-dlp executable not found; using the Python module")
+        return _download_with_module(url, temp_dir, progress)
+
+    updated = update_ytdlp(binary, progress=progress)
+    if not _js_runtime_args(binary):
+        log.warning("No JavaScript runtime next to yt-dlp: YouTube formats "
+                    "may be missing (see the yt-dlp EJS wiki)")
+    last_exc: Exception | None = None
+    for round_ in range(2):
+        for n, client in enumerate(_YT_CLIENTS):
+            if n or round_:
+                progress(L("st_retry", n=n + 1, total=len(_YT_CLIENTS)))
+            try:
+                return _download_with_binary(binary, url, temp_dir, client,
+                                             progress)
+            except MediaError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                log.warning("yt-dlp attempt %d failed: %s", n + 1, exc)
+        # Every client failed: YouTube probably changed. Update now (unless
+        # that just happened) and try once more; otherwise give up.
+        if round_ or updated or not update_ytdlp(binary, force=True,
+                                                 progress=progress):
+            break
+    raise MediaError(L("err_yt", n=len(_YT_CLIENTS),
+                       exc=last_exc)) from last_exc
+
+
+def _download_with_module(url: str, temp_dir: str,
+                          progress) -> tuple[str, str]:
+    """Fallback: the yt_dlp Python module frozen into the build."""
     from yt_dlp import YoutubeDL   # local import: heavy module
 
     def hook(d):

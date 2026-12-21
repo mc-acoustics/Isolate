@@ -35,6 +35,26 @@ echo Bundling LGPL ffmpeg from: %FFDIR%
 set "FFMPEG_OPT=--add-binary=%FFDIR%\bin\ffmpeg.exe;."
 set "FFPROBE_OPT=--add-binary=%FFDIR%\bin\ffprobe.exe;."
 
+REM Bundle the OFFICIAL standalone yt-dlp (it carries its own Python, so it
+REM keeps receiving updates although the app is stuck on Python 3.10). The
+REM app copies it to %LOCALAPPDATA%\Isolate\yt-dlp\ and updates it with -U.
+REM Get yt-dlp.exe + SHA2-256SUMS + LICENSE + THIRD_PARTY_LICENSES.txt from
+REM https://github.com/yt-dlp/yt-dlp/releases into %LOCALAPPDATA%\Isolate\yt-dlp-dist\
+set "YTDIR=%LOCALAPPDATA%\Isolate\yt-dlp-dist"
+if not exist "%YTDIR%\yt-dlp.exe" (
+    echo [ERROR] yt-dlp.exe not found in %YTDIR%.
+    exit /b 1
+)
+set "YTDLP_OPT=--add-binary=%YTDIR%\yt-dlp.exe;ytdlp"
+REM JavaScript runtime that yt-dlp needs for YouTube (QuickJS-NG qjs.exe,
+REM from https://github.com/quickjs-ng/quickjs/releases, placed in %YTDIR%).
+set "QJS_OPT="
+if exist "%YTDIR%\qjs.exe" (
+    set "QJS_OPT=--add-binary=%YTDIR%\qjs.exe;ytdlp"
+) else (
+    echo [WARN] qjs.exe not found in %YTDIR%: YouTube downloads will be unreliable.
+)
+
 pyinstaller ^
   --noconfirm --clean ^
   --name Isolate ^
@@ -57,6 +77,8 @@ pyinstaller ^
   --hidden-import=tensorflow.python.keras.engine.base_layer_v1 ^
   %FFMPEG_OPT% ^
   %FFPROBE_OPT% ^
+  %YTDLP_OPT% ^
+  %QJS_OPT% ^
   main.py
 
 if errorlevel 1 (
@@ -83,6 +105,21 @@ copy /y "%FFDIR%\LICENSE.txt" "dist\Isolate\licenses\FFMPEG-LICENSE.txt" >nul
     echo Build scripts ^(exact configuration^):
     echo     https://github.com/BtbN/FFmpeg-Builds
 ) > "dist\Isolate\licenses\FFMPEG-SOURCE.txt"
+
+REM yt-dlp standalone (Unlicense; the PyInstaller-bundled exe is GPLv3+ as a
+REM whole) and QuickJS-NG (MIT): separate programs, unmodified.
+copy /y "%YTDIR%\LICENSE" "dist\Isolate\licenses\YT-DLP-LICENSE.txt" >nul
+copy /y "%YTDIR%\THIRD_PARTY_LICENSES.txt" "dist\Isolate\licenses\YT-DLP-THIRD-PARTY-LICENSES.txt" >nul
+if exist "%YTDIR%\QUICKJS-LICENSE" copy /y "%YTDIR%\QUICKJS-LICENSE" "dist\Isolate\licenses\QUICKJS-NG-LICENSE.txt" >nul
+(
+    echo Isolate bundles the official, unmodified yt-dlp standalone executable
+    echo ^(https://github.com/yt-dlp/yt-dlp^), run as a separate program and
+    echo updated in place with "yt-dlp -U". The yt-dlp code is under the
+    echo Unlicense; the PyInstaller-bundled executable includes GPLv3+ code, so
+    echo the executable as a whole is GPLv3+. Source: the URL above.
+    echo QuickJS-NG ^(https://github.com/quickjs-ng/quickjs^), MIT, is the
+    echo JavaScript runtime yt-dlp uses for YouTube, also unmodified.
+) > "dist\Isolate\licenses\YT-DLP-SOURCE.txt"
 
 REM Python dependencies: full license texts via pip-licenses
 where pip-licenses >nul 2>nul

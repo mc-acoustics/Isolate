@@ -41,7 +41,7 @@ detecção automática de tom e BPM, e export do seu mix. Interface em
   só abrir pela *Biblioteca* e continuar de onde parou, **offline e sem
   separar de novo**. Cada música vira uma pasta em `Músicas/Isolate`
   (stems em FLAC 24-bit, sem perda), e a pasta pode ser trocada no app.
-- **Entrada flexível**: arraste um arquivo (`.wav .mp3 .m4a .mp4`), navegue,
+- **Entrada flexível**: arraste um arquivo (`.wav .flac .mp3 .m4a .mp4`), navegue,
   ou cole uma URL do YouTube (via yt-dlp).
 - **Export**: WAV 16-bit/44.1 kHz ou MP3 320 kbps CBR do mix atual.
 - **Idioma selecionável**: português (BR) ou inglês.
@@ -176,7 +176,7 @@ automatic key and BPM detection, and mix export. Interface available in
   the *Library* and pick up where you left off, **offline, with no
   re-separation**. Each song is a folder under `Music/Isolate` (stems as
   lossless 24-bit FLAC), and the folder can be changed in the app.
-- **Flexible input**: drag & drop a file (`.wav .mp3 .m4a .mp4`), browse,
+- **Flexible input**: drag & drop a file (`.wav .flac .mp3 .m4a .mp4`), browse,
   or paste a YouTube URL (via yt-dlp).
 - **Export**: WAV 16-bit/44.1 kHz or MP3 320 kbps CBR of the current mix.
 - **Selectable language**: Portuguese (BR) or English.

@@ -2,7 +2,7 @@
 Isolate — Local high-fidelity audio source separation & multi-track mixer.
 
 A standalone desktop application:
-  * Loads local audio files (.wav, .mp3, .m4a, .mp4) or downloads audio
+  * Loads local audio files (.wav, .flac, .mp3, .m4a, .mp4) or downloads audio
     from YouTube via yt-dlp at maximum quality.
   * Separates the audio into 2 / 4 / 5 / 6 stems (Demucs and Spleeter).
   * Plays all stems through a single sample-accurate sounddevice
@@ -1846,7 +1846,7 @@ class IsolateApp(_Root):
     def _browse_file(self) -> None:
         path = filedialog.askopenfilename(
             title=L("dlg_open_title"),
-            filetypes=[(L("ft_audio"), "*.wav *.mp3 *.m4a *.mp4"),
+            filetypes=[(L("ft_audio"), "*.wav *.flac *.mp3 *.m4a *.mp4"),
                        (L("ft_all"), "*.*")])
         if path:
             self._load_file(path)
